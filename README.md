@@ -1,47 +1,48 @@
 # Passwordless SSH Setup
 
-A simple CLI tool that configures passwordless SSH authentication from your **Windows machine** to any remote **Linux**, **macOS**, or **Windows** host.
+> Configure key-based SSH from **Windows** to any **Linux**, **macOS**, or **Windows** host in a single command.
+
+No manual `ssh-keygen`, no `ssh-copy-id`, no fiddling with `authorized_keys` permissions. Fill in a `.env` file and run the script — it handles everything.
 
 ---
 
-## How it works
+## Features
 
-1. Reads your target system's details from `.env`
-2. Uses or generates an Ed25519 SSH key pair on your local machine
-3. Connects to the remote system with your password (once)
-4. Installs your public key in the correct `authorized_keys` location
-5. Verifies the passwordless connection works
-6. Offers to clear the password from `.env` for ongoing security
+- Auto-generates an Ed25519 key pair if you don't have one
+- Connects once with your password to install the public key via SFTP
+- Auto-detects the remote OS (Linux, macOS, Windows)
+- Handles Windows Administrator accounts correctly (`administrators_authorized_keys` + required ACLs)
+- Verifies the passwordless connection before declaring success
+- Optionally clears the password from `.env` when done
 
 ---
 
 ## Prerequisites
 
-| Requirement | Notes |
+| Requirement | How to check / install |
 |---|---|
-| **Python 3.8+** | `python --version` to check |
-| **pip** | Comes with Python |
-| **ssh-keygen** | Included with Git for Windows / OpenSSH for Windows |
-| **OpenSSH Server** on the target | See platform notes below |
+| Python 3.8+ | `python --version` |
+| pip | bundled with Python |
+| ssh-keygen | Install [Git for Windows](https://git-scm.com/download/win) or the OpenSSH Client feature |
+| OpenSSH Server on the **target** | See [platform notes](#platform-notes) below |
 
 ---
 
 ## Quick start
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/YOUR_USERNAME/pwlessSSHSetup.git
+# Clone
+git clone https://github.com/trezero/pwlessSSHSetup.git
 cd pwlessSSHSetup
 
-# 2. Install Python dependencies
+# Install dependencies
 pip install -r requirements.txt
 
-# 3. Create your config file
+# Configure
 copy .env.example .env
+# Edit .env with your target's IP, username, and password
 
-# 4. Edit .env with your target details (see Configuration below)
-
-# 5. Run the tool
+# Run
 python setup_ssh.py
 ```
 
@@ -49,89 +50,49 @@ python setup_ssh.py
 
 ## Configuration
 
-Copy `.env.example` to `.env` and fill in your values:
+Copy `.env.example` to `.env` and fill in your target details:
 
 ```env
-TARGET_NAME=MyServer          # Optional display label
+TARGET_NAME=MyServer          # Friendly label (optional)
 TARGET_IP=192.168.1.100       # IP address or hostname
 TARGET_PORT=22                # SSH port (default: 22)
 TARGET_USER=myusername        # SSH username on the remote host
-TARGET_PASSWORD=yourpassword  # Password — used once, can be cleared after setup
+TARGET_PASSWORD=yourpassword  # Used once to install the key, then can be cleared
 ```
 
-> **Security:** `.env` is listed in `.gitignore` and will never be pushed to GitHub.
-> After a successful setup, the tool will ask if you want to clear the password entry.
+> **`.env` is listed in `.gitignore` and will never be committed or pushed.**
+> After a successful setup the tool prompts you to clear the password entry.
 
 ---
 
-## Platform notes
-
-### Linux / macOS targets
-
-No special configuration needed. The tool uses SFTP to write to `~/.ssh/authorized_keys` and sets the correct permissions automatically.
-
-Make sure the remote `sshd` config allows public key auth (it does by default):
-```
-PubkeyAuthentication yes
-```
-
-### Windows targets
-
-The target machine must have the **OpenSSH Server** Windows feature installed and the `sshd` service running.
-
-**Install OpenSSH Server (run as Administrator on the remote machine):**
-```powershell
-Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
-Start-Service sshd
-Set-Service -Name sshd -StartupType Automatic
-```
-
-**Administrator accounts** use a shared key file rather than the per-user file. The tool handles this automatically:
-
-| Account type | Key file location |
-|---|---|
-| Standard user | `C:\Users\<username>\.ssh\authorized_keys` |
-| Administrator | `C:\ProgramData\ssh\administrators_authorized_keys` |
-
-The `administrators_authorized_keys` file requires specific ACL settings (SYSTEM and Administrators only, no inherited permissions). The tool sets these automatically with `icacls`. If it fails for any reason, run this on the remote machine:
-
-```cmd
-icacls "C:\ProgramData\ssh\administrators_authorized_keys" ^
-  /inheritance:r ^
-  /grant "SYSTEM:(F)" ^
-  /grant "BUILTIN\Administrators:(F)"
-```
-
----
-
-## Usage example
+## Example output
 
 ```
 ====================================================
           Passwordless SSH Setup
 ====================================================
 
-Target  : WIN_AI_PC
-Address : 172.16.1.230:22
-User    : winadmin
+Target  : MyServer
+Address : 192.168.1.100:22
+User    : admin
 
 Using existing local key: C:\Users\you\.ssh\id_ed25519
 Public key (id_ed25519.pub): ssh-ed25519 AAAAC3NzaC1lZDI1...
 
-Connecting to 172.16.1.230:22 with password...
+Connecting to 192.168.1.100:22 with password...
   Connected.
 
 Detecting remote OS...
   Detected: windows
 
 Installing public key on remote system...
-  'winadmin' is an Administrator → C:\ProgramData\ssh\administrators_authorized_keys
+  'admin' is an Administrator -> C:\ProgramData\ssh\administrators_authorized_keys
   Key written to C:\ProgramData\ssh\administrators_authorized_keys
   Setting required ACLs on administrators_authorized_keys...
-  Permissions set correctly (SYSTEM + Administrators only).
+  File permissions set correctly (SYSTEM + Administrators only).
 
-Testing passwordless connection → winadmin@172.16.1.230:22 ...
-  SUCCESS — passwordless SSH is working!
+Testing passwordless connection -> admin@192.168.1.100:22 ...
+  SUCCESS - passwordless SSH is working!
 
 Remove TARGET_PASSWORD from .env for security? [y/N]: y
   TARGET_PASSWORD cleared in .env
@@ -141,33 +102,92 @@ Done.
 
 ---
 
-## Troubleshooting
+## Platform notes
 
-**Authentication failed on first connect**
-- Double-check `TARGET_USER` and `TARGET_PASSWORD` in `.env`
-- Ensure the user account is not locked or expired on the remote host
+### Linux / macOS targets
 
-**Passwordless test fails after key installation (Windows)**
-- Confirm `sshd` is running: `Get-Service sshd`
-- Check `%PROGRAMDATA%\ssh\sshd_config` contains:
-  ```
-  PubkeyAuthentication yes
-  AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
-  ```
-- Verify ACLs on the key file (see Windows notes above)
-- Restart sshd after any config change: `Restart-Service sshd`
+Works out of the box. The tool writes to `~/.ssh/authorized_keys` over SFTP and sets `700` / `600` permissions automatically.
 
-**ssh-keygen not found**
-- Install Git for Windows (includes ssh-keygen) or enable the OpenSSH Client Windows feature:
-  ```powershell
-  Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
-  ```
+Confirm the remote `sshd_config` allows public key auth (enabled by default on most distros):
+
+```
+PubkeyAuthentication yes
+```
+
+### Windows targets
+
+The remote machine must have **OpenSSH Server** installed and running.
+
+**Install on the remote machine (run as Administrator):**
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Start-Service sshd
+Set-Service -Name sshd -StartupType Automatic
+```
+
+Windows OpenSSH uses different key file paths depending on whether the account is in the Administrators group:
+
+| Account type | Authorized keys location |
+|---|---|
+| Standard user | `C:\Users\<username>\.ssh\authorized_keys` |
+| Administrator | `C:\ProgramData\ssh\administrators_authorized_keys` |
+
+The tool detects which path applies and sets the required ACLs automatically. If the ACL step fails, run this on the remote machine:
+
+```cmd
+icacls "C:\ProgramData\ssh\administrators_authorized_keys" ^
+  /inheritance:r ^
+  /grant "SYSTEM:(F)" ^
+  /grant "BUILTIN\Administrators:(F)"
+```
+
+Also verify `%PROGRAMDATA%\ssh\sshd_config` contains:
+
+```
+PubkeyAuthentication yes
+AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys
+```
 
 ---
 
-## Security notes
+## Troubleshooting
 
-- `.env` is **gitignored** and never pushed to the repository
-- The password is only used for the initial connection; use the clear option after setup
-- Generated keys use Ed25519 (modern, compact, and secure)
-- The tool does not store passwords anywhere beyond `.env`
+**Authentication failed on initial connect**
+- Re-check `TARGET_USER` and `TARGET_PASSWORD` in `.env`
+- Confirm the account is not locked or disabled on the remote host
+
+**Passwordless test fails after key installation**
+- Windows: confirm `sshd` is running — `Get-Service sshd`
+- Windows: restart after any `sshd_config` change — `Restart-Service sshd`
+- Linux/macOS: check `sshd` logs — `journalctl -u ssh` or `/var/log/auth.log`
+- Try connecting manually to see the raw error:
+  ```bash
+  ssh -i "%USERPROFILE%\.ssh\id_ed25519" user@host -p 22 -v
+  ```
+
+**`ssh-keygen` not found**
+
+Enable the OpenSSH Client Windows feature:
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+```
+
+Or install [Git for Windows](https://git-scm.com/download/win), which bundles `ssh-keygen`.
+
+---
+
+## Security
+
+- `.env` is **gitignored** — credentials never leave your machine via git
+- The password is used only for the initial SFTP session; clear it afterward
+- Keys are Ed25519 by default (modern elliptic-curve, no weak RSA parameters)
+- The tool appends to `authorized_keys` rather than overwriting, preserving existing keys
+- Re-running is safe — duplicate key entries are detected and skipped
+
+---
+
+## License
+
+MIT
